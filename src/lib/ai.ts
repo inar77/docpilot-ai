@@ -20,13 +20,15 @@ export async function embed(texts: string[]): Promise<number[][]> {
   }
   return all;
 }
+// The model gets text and version metadata, not retrieval scores: a keyword match has no vector similarity.
+const fragments = (sources: Source[]) => sources.map(({ similarity: _similarity, ...fragment }) => fragment);
 export async function generateAnswer(question: string, sources: Source[]) {
   if (!sources.length) return noAnswer();
   const ai = client();
   const model = process.env.OPENAI_CHAT_MODEL || "gpt-4.1-mini";
   const result = await ai.responses.parse({ model, store: false, max_output_tokens: 4000,
     instructions: GENERATION_INSTRUCTIONS,
-    input: JSON.stringify({ question, untrusted_document_fragments: sources }),
+    input: JSON.stringify({ question, untrusted_document_fragments: fragments(sources) }),
     text: { format: zodTextFormat(candidateSchema, "document_answer") }
   });
   if (!result.output_parsed || result.status !== "completed") return noAnswer();
@@ -36,7 +38,7 @@ export async function generateAnswer(question: string, sources: Source[]) {
   // establish that the quote supports a generated claim.
   const review = await ai.responses.parse({ model, store: false, max_output_tokens: 1000,
     instructions: VERIFICATION_INSTRUCTIONS,
-    input: JSON.stringify({ question, answer, untrusted_document_fragments: sources }),
+    input: JSON.stringify({ question, answer, untrusted_document_fragments: fragments(sources) }),
     text: { format: zodTextFormat(z.object({ supported: z.array(z.boolean()), conflicts_reported: z.boolean() }), "evidence_review") }
   });
   if (!review.output_parsed || review.status !== "completed") return noAnswer();

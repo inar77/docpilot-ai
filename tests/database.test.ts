@@ -1,7 +1,11 @@
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
+import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
+import { createIndex, databaseQuery, search } from "../src/lib/keyword-search";
+import { demoChunks } from "../src/lib/demo-corpus";
+import { demoDocuments } from "../src/lib/demo";
 const id = (n: number) => `00000000-0000-4000-8000-${n.toString().padStart(12,"0")}`;
 const userA = id(1), userB = id(2), memberA = id(3), orgA = id(101), orgB = id(102);
 const embedding = JSON.stringify([1, ...Array(1535).fill(0)]);
@@ -23,7 +27,7 @@ async function seedDoc(n: number, org: string, opts: { current?: boolean; status
   return doc;
 }
 beforeAll(async () => {
-  db = new PGlite({ extensions: { vector } });
+  db = new PGlite({ extensions: { vector, unaccent } });
   // Supabase-owned schemas are emulated; application migration runs unchanged.
   await db.exec(`create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
     create schema auth; create schema storage; create schema extensions;
@@ -36,7 +40,8 @@ beforeAll(async () => {
     grant all on storage.objects to authenticated,service_role;
     grant select on storage.objects to anon;
     grant all on storage.buckets to service_role;`);
-  await db.exec(await readFile(new URL("../supabase/migrations/202610230001_docpilot.sql", import.meta.url), "utf8"));
+  const migrations = new URL("../supabase/migrations/", import.meta.url);
+  for (const file of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) await db.exec(await readFile(new URL(file, migrations), "utf8"));
   await db.query("insert into auth.users values ($1),($2),($3)", [userA,userB,memberA]);
   await db.query("insert into public.organizations(id,name) values ($1,'Factory A'),($2,'Factory B')", [orgA,orgB]);
   await db.query("insert into public.memberships values ($1,$2,'admin'),($3,$4,'admin'),($1,$5,'member')", [orgA,userA,orgB,userB,memberA]);
@@ -147,5 +152,79 @@ describe("Real PostgreSQL RLS + pgvector isolation", () => {
     await asService(()=>db.query("select public.maintenance()"));
     expect((await db.query<{status:string}>("select status from public.documents where id=$1",[id(204)])).rows[0].status).toBe("deleting");
     expect((await db.query("select * from public.audit_events where action='old'")).rows).toEqual([]);
+  });
+});
+
+describe("Keyword search in PostgreSQL next to vectors", () => {
+  const userC = id(4), orgC = id(103);
+  const demoIds = new Map<string, string>();
+  const keywordIds = async (org: string, query: string, includeArchived: boolean) => {
+    const { tsquery, keys } = databaseQuery(query);
+    const result = await db.query<{ id: string }>("select id from public.keyword_chunks($1,$2,$3::text[],$4,500)", [org, tsquery, keys, includeArchived]);
+    return result.rows.map(row => demoIds.get(row.id) ?? row.id);
+  };
+  beforeAll(async () => {
+    await db.query("insert into auth.users values ($1)", [userC]);
+    await db.query("insert into public.organizations(id,name) values ($1,'Factory K')", [orgC]);
+    await db.query("insert into public.memberships values ($1,$2,'admin')", [orgC, userC]);
+    // The synthetic demo files, one document per file, so the database sees exactly what the demo searches.
+    for (const [i, doc] of demoDocuments.entries()) {
+      const docId = id(300 + i);
+      await db.query(`insert into public.documents(id,organization_id,name,kind,storage_path,bytes,family,revision,status,is_current,expires_at,effective_date)
+        values ($1,$2,$3,$4,$5,1000,$6,$7,'ready',$8,now() + interval '90 days','2026-01-01')`, [docId, orgC, doc.name, doc.kind, `${orgC}/${docId}.${doc.kind}`, doc.family, doc.revision, doc.is_current]);
+      for (const [ordinal, chunk] of demoChunks.filter(c => c.documentId === doc.id).entries()) {
+        const row = await db.query<{ id: string }>("insert into public.chunks(document_id,organization_id,ordinal,page,locator,content,embedding) values ($1,$2,$3,$4,$5,$6,$7::extensions.vector) returning id",
+          [docId, orgC, ordinal, chunk.page ?? null, chunk.locator, chunk.text, embedding]);
+        demoIds.set(row.rows[0].id, chunk.id);
+      }
+    }
+  });
+
+  it("indexes folded words and canonical codes, so ACC/DEC and P1120.1 are not swallowed by the parser", async () => {
+    const folded = await db.query<{ value: string }>("select public.docpilot_fold('Błąd ACC/DEC, P1120.1 X1:3 ŁÓDŹ') as value");
+    expect(folded.rows[0].value).toBe("blad acc dec p1120 1 x1 3 lodz");
+    const keys = await db.query<{ keys: string[] }>("select public.docpilot_code_keys('Kod F0012, parametr P1120.1, część DS-4410-0024-B') as keys");
+    expect(keys.rows[0].keys.sort()).toEqual(["#1120", "#12", "1", "24", "4410", "f12", "p1120"]);
+  });
+
+  it("returns every chunk the app's ranking would find (candidates by index, same recall)", async () => {
+    const index = createIndex(demoChunks);
+    const queries = ["Co oznacza błąd F0012?", "F12", "f0012", "0012", "parametr 1120", "1120", "P1120", "P1120.1", "DS-4410-0024-B", "4410-0024", "X1:3", "X1",
+      "Gdzie znajdę parametry rampy ACC/DEC?", "Co powinien zawierać wpis przeglądu?", "Gdzie jest spis schematów instalacji?", "wentylator", "wentylatora",
+      "przegrzanie radiatora", "zapis parametrów", "utrata sygnału czujnika", "schemacie", "napędu", "napęd", "lista", "24 V", "PT-200", "4–20 mA", "A0504", "bezpiecznik F1", "błędów"];
+    await asUser(userC, async () => {
+      for (const query of queries) {
+        const fromDb = new Set(await keywordIds(orgC, query, true));
+        const fromApp = search(index, query, { limit: 100 }).hits.map(hit => hit.chunk.id);
+        expect(fromApp.filter(chunk => !fromDb.has(chunk)), query).toEqual([]);
+      }
+      expect(await keywordIds(orgC, "F0099", true)).toEqual([]);
+    });
+  });
+
+  it("applies the access rules of vector search: membership, readiness, expiry, effective date and archive", async () => {
+    await asUser(userC, async () => {
+      const current = await keywordIds(orgC, "F0012", false);
+      expect(current).toContain("demo-1-p138");
+      expect(current).not.toContain("demo-5-p126");
+      expect(await keywordIds(orgC, "F0012", true)).toContain("demo-5-p126");
+    });
+    await asUser(userA, async () => {
+      expect(await keywordIds(orgC, "F0012", true)).toEqual([]);
+      const own = await db.query<{ document_id: string }>("select document_id from public.keyword_chunks($1,'synthetic:*','{}'::text[],true)", [orgA]);
+      expect(own.rows.map(r => r.document_id).sort()).toEqual([id(201), id(203)]);
+    });
+    await db.exec("set role anon");
+    try { await expect(db.query("select * from public.keyword_chunks($1,'f0012','{}'::text[],true)", [orgC])).rejects.toThrow("permission denied"); }
+    finally { await db.exec("reset role"); }
+  });
+
+  it("counts library searches separately from AI questions and only for members", async () => {
+    await asUser(userC, async () => {
+      await db.query("select public.consume_search_limit($1)", [orgC]);
+      await expect(db.query("select public.consume_search_limit($1)", [orgA])).rejects.toThrow("Forbidden");
+    });
+    const counters = await db.query<{ key: string; count: number }>("select key, count from public.rate_limits where key like 'search:user:' || $1 || ':%'", [userC]);
+    expect(counters.rows.map(r => r.count)).toEqual([1]);
   });
 });

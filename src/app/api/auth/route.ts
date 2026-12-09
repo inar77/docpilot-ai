@@ -10,7 +10,7 @@ export const POST = endpoint(async req => {
   if (!body.email || !body.password) throw new HttpError(400, "Podaj e-mail i hasło (minimum 12 znaków).");
   const result = body.action === "login"
     ? await db.auth.signInWithPassword({ email: body.email, password: body.password })
-    : await db.auth.signUp({ email: body.email, password: body.password, options: { emailRedirectTo: `${process.env.APP_ORIGIN || "http://localhost:3100"}/auth/callback` } });
+    : await db.auth.signUp({ email: body.email, password: body.password, options: { emailRedirectTo: `${process.env.APP_ORIGIN || "http://localhost:3200"}/auth/callback` } });
   if (result.error) throw new HttpError(400, "Nie udało się zalogować lub utworzyć konta. Sprawdź dane, potwierdzenie e-mail i limit prób.");
   return Response.json({ ok: true, confirmation: !result.data.session });
 });

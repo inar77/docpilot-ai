@@ -55,6 +55,15 @@ describe("Keyword search over document text", () => {
     expect(ids("p01120", current)[0]).toBe("m-47");
     expect(ids("p01120").sort()).toEqual(["m-47", "old-40"]);
   });
+  it("does not treat a single-digit designation as a zero-padded code", () => {
+    const sample = createIndex([
+      { id: "fuse", documentId: "d", text: "Bezpiecznik F1 chroni obwód sterowania." },
+      { id: "fault", documentId: "d", text: "Kod F0001 oznacza przetężenie." }
+    ]);
+    expect(search(sample, "F0001").hits.map(hit => hit.chunk.id)).toEqual(["fault"]);
+    expect(search(sample, "F1").hits.map(hit => hit.chunk.id)).toEqual(["fuse"]);
+    expect(search(sample, "0001").hits.map(hit => hit.chunk.id)).toEqual(["fault"]);
+  });
   it("finds the parameter that carries a bare number", () => {
     expect(ids("parametr 1120", current)[0]).toBe("m-47");
     expect(search(index, "parametr 1120", current).hits[0].matched).toEqual(["parametr", "1120"]);

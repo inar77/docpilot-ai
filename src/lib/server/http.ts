@@ -4,7 +4,7 @@ import { sessionClient, configured, adminClient } from "./supabase";
 export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 export const uuid = z.string().uuid();
 export function checkOrigin(req: Request) {
-  const allowed = process.env.APP_ORIGIN || "http://localhost:3100";
+  const allowed = process.env.APP_ORIGIN || "http://localhost:3200";
   if (req.headers.get("origin") !== new URL(allowed).origin) throw new HttpError(403, "Nieprawidłowe pochodzenie żądania.");
 }
 export async function jsonBody(req: Request) {

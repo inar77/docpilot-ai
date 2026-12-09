@@ -9,9 +9,9 @@
   "scripts": {
     "predev": "node scripts/prepare-pdf.mjs",
     "prebuild": "node scripts/prepare-pdf.mjs",
-    "dev": "next dev --hostname 127.0.0.1 --port 3100",
+    "dev": "next dev --hostname 127.0.0.1 --port 3200",
     "build": "next build",
-    "start": "next start --hostname 127.0.0.1 --port 3100",
+    "start": "next start --hostname 127.0.0.1 --port 3200",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test",
@@ -19,6 +19,7 @@
     "samples": "tsx scripts/create-samples.ts",
     "samples:preview": "tsx scripts/create-preview-documents.ts",
     "ui:capture": "node scripts/capture-ui.mjs",
+    "portfolio:cover": "node scripts/capture-cover.mjs",
     "worker": "node --env-file=.env.local --import tsx scripts/worker.ts",
     "worker:once": "node --env-file=.env.local --import tsx scripts/worker.ts --once"
   },

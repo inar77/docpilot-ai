@@ -18,26 +18,43 @@ export type SearchHit = {
   coverage: number;
   /** Labels of the query terms found in this chunk, in query order. */
   matched: string[];
+  /** True when the chunk contains one of the codes or longer numbers from the query. */
+  exact: boolean;
   snippet: Snippet;
   /** The sentence around the strongest match: an exact substring of the chunk text, usable as a citation. */
   quote: string;
 };
-export type SearchResult = { terms: QueryTerm[]; hits: SearchHit[]; total: number; missing: string[]; missingCodes: string[] };
+/** `codes`: codes and longer numbers asked for; `missing` and `missingCodes`: those found in no chunk at all. */
+export type SearchResult = { terms: QueryTerm[]; hits: SearchHit[]; total: number; codes: string[]; missing: string[]; missingCodes: string[] };
 export type DocumentMatch = { documentId: string; score: number; count: number; hits: SearchHit[] };
-export type DocumentSearchResult = { terms: QueryTerm[]; documents: DocumentMatch[]; missing: string[]; missingCodes: string[] };
-export type SearchOptions = { documentIds?: Iterable<string>; limit?: number; snippetTokens?: number };
+export type DocumentSearchResult = { terms: QueryTerm[]; documents: DocumentMatch[]; codes: string[]; missing: string[]; missingCodes: string[] };
+export type SearchOptions = {
+  documentIds?: Iterable<string>; limit?: number; snippetTokens?: number;
+  /** Drop chunks that hold less than this share (0–1) of the query. */
+  minCoverage?: number;
+  /** When the query names codes that the documents contain, keep only chunks with one of them. */
+  requireExact?: boolean;
+};
 export type SearchIndex = { readonly chunks: readonly IndexedChunk[] };
 
-type Token = { value: string; start: number; end: number };
+/** `lineStart`: only spaces or punctuation stand between the token and the previous line break (table rows, lists, headings). */
+type Token = { value: string; start: number; end: number; lineStart: boolean };
 type IndexedChunk = { chunk: SearchChunk; tokens: Token[] };
 type Match = { term: number; index: number; length: number; strength: number };
-type Ranked = { entry: IndexedChunk; matches: Match[]; score: number; coverage: number };
+type Ranked = { entry: IndexedChunk; matches: Match[]; score: number; coverage: number; exact: boolean };
 
 const K1 = 1.2;
 const B = 0.75;
+/**
+ * Codes are rare and either present or not: a long page that defines F0012 must not lose to a short line that
+ * mentions it in passing, so their weight depends little on the length of the chunk.
+ */
+const CODE_B = 0.2;
 const WEIGHTS: Record<TermKind, number> = { code: 2.2, number: 1.6, word: 1, phrase: 0.6 };
 /** Chunks that contain none of the query's codes rank far below those that do. */
 const CODE_MISS_PENALTY = 0.35;
+/** A code that opens a line is usually being defined (a row of an error-code or parameter table), not just mentioned. */
+const LINE_START_BONUS = 2;
 const MAX_TERMS = 12;
 const MAX_QUOTE = 320;
 const JOINED_CODE_MIN = 8;
@@ -64,7 +81,13 @@ export function fold(text: string): string {
 
 function tokenize(folded: string): Token[] {
   const tokens: Token[] = [];
-  for (const match of folded.matchAll(/[a-z0-9]+/g)) tokens.push({ value: match[0], start: match.index, end: match.index + match[0].length });
+  let previousEnd = 0;
+  for (const match of folded.matchAll(/[a-z0-9]+/g)) {
+    const gap = folded.slice(previousEnd, match.index);
+    const lineStart = tokens.length === 0 ? !/[a-z0-9]/.test(gap) : gap.includes("\n");
+    tokens.push({ value: match[0], start: match.index, end: match.index + match[0].length, lineStart });
+    previousEnd = match.index + match[0].length;
+  }
   return tokens;
 }
 
@@ -101,8 +124,14 @@ export function stem(word: string): string {
 
 const isNumeric = (value: string) => /^\d+$/.test(value);
 const hasDigit = (value: string) => /\d/.test(value);
-/** Leading zeros do not change a code: F0012 = F012 = F12. */
+/** Recall form used by the database keys: every run of digits without leading zeros (F0012 → f12). */
 const canonical = (value: string) => value.replace(/\d+/g, digits => digits.replace(/^0+(?=\d)/, ""));
+/**
+ * Leading zeros do not change a number of at least two significant digits: F0012 = F012 = F12, 0012 = 12.
+ * A single digit is too ambiguous: fault F0001 is not fuse F1.
+ */
+const sameNumber = (a: string, b: string) => { const x = a.replace(/^0+/, ""), y = b.replace(/^0+/, ""); return x === y && x.length >= 2; };
+const SIMPLE_CODE = /^([a-z]+)(\d+)$/;
 /** Codes and longer numbers must match literally; a chunk without them is not about the question. */
 const isExact = (term: QueryTerm) => term.kind === "code" || (term.kind === "number" && term.parts[0].length >= 3);
 
@@ -122,10 +151,8 @@ function wordStrength(word: string, wordStem: string, token: string): number {
   if (!/^[a-z]+$/.test(token)) return 0;
   const tokenStem = stem(token);
   if (tokenStem === wordStem) return 0.85;
-  if (wordStem.length >= 4 && tokenStem.length >= 4) {
-    if (Math.abs(tokenStem.length - wordStem.length) === 1 && (tokenStem.startsWith(wordStem) || wordStem.startsWith(tokenStem))) return 0.75;
-    if (vowelSwap(tokenStem, wordStem)) return 0.7;
-  }
+  // A stem one letter longer is another word more often than another form: lista is not listwa.
+  if (wordStem.length >= 4 && vowelSwap(tokenStem, wordStem)) return 0.7;
   return word.length >= 4 && token.startsWith(word) ? 0.65 : 0;
 }
 
@@ -133,15 +160,17 @@ function numberStrength(number: string, token: string): number {
   if (token === number) return 1;
   const runs = token.match(/\d+/g);
   if (!runs || runs.length !== 1) return 0;
+  // Only a number typed like a code (three digits or a leading zero) may ignore zeros: "0012" finds F12, "12" does not find F0012.
   const loose = number.length >= 3 || number.startsWith("0");
-  if (isNumeric(token)) return loose && canonical(token) === canonical(number) ? 0.85 : 0;
+  if (isNumeric(token)) return loose && sameNumber(token, number) ? 0.85 : 0;
   if (runs[0] === number) return 0.8;
-  return loose && canonical(runs[0]) === canonical(number) ? 0.75 : 0;
+  return loose && sameNumber(runs[0], number) ? 0.75 : 0;
 }
 
 function codeStrength(code: string, token: string): number {
   if (token === code) return 1;
-  return (hasDigit(code) || hasDigit(token)) && canonical(token) === canonical(code) ? 0.9 : 0;
+  const a = SIMPLE_CODE.exec(code), b = SIMPLE_CODE.exec(token);
+  return a && b && a[1] === b[1] && sameNumber(a[2], b[2]) ? 0.9 : 0;
 }
 
 /**
@@ -231,7 +260,10 @@ function rank(index: SearchIndex, terms: QueryTerm[], documentIds?: Iterable<str
   const total = pool.length;
   const averageLength = pool.reduce((sum, entry) => sum + entry.tokens.length, 0) / Math.max(1, total) || 1;
   const mass = terms.map((term, i) => term.weight * Math.log(1 + (total - frequency[i] + 0.5) / (frequency[i] + 0.5)));
-  const coreMass = terms.reduce((sum, term, i) => term.kind === "phrase" ? sum : sum + mass[i], 0);
+  // A code found nowhere is reported in `missingCodes` and does not lower the coverage of chunks with the other codes;
+  // a missing word does, so a question about something the documents never mention stays uncovered.
+  const counted = terms.map((term, i) => term.kind !== "phrase" && !(isExact(term) && !frequency[i]));
+  const coreMass = terms.reduce((sum, _, i) => counted[i] ? sum + mass[i] : sum, 0);
   const codesPresent = terms.some((term, i) => isExact(term) && frequency[i] > 0);
   const ranked: Ranked[] = [];
   pool.forEach((entry, i) => {
@@ -240,25 +272,33 @@ function rank(index: SearchIndex, terms: QueryTerm[], documentIds?: Iterable<str
     const termFrequency = new Map<number, number>();
     const best = new Map<number, number>();
     for (const match of matches) {
-      termFrequency.set(match.term, (termFrequency.get(match.term) ?? 0) + match.strength);
+      const bonus = isExact(terms[match.term]) && entry.tokens[match.index].lineStart ? LINE_START_BONUS : 0;
+      termFrequency.set(match.term, (termFrequency.get(match.term) ?? 0) + match.strength * (1 + bonus));
       best.set(match.term, Math.max(best.get(match.term) ?? 0, match.strength));
     }
-    const norm = K1 * (1 - B + B * entry.tokens.length / averageLength);
+    const relativeLength = entry.tokens.length / averageLength;
+    const wordNorm = K1 * (1 - B + B * relativeLength), codeNorm = K1 * (1 - CODE_B + CODE_B * relativeLength);
     let score = 0, covered = 0, exact = false;
     for (const [term, tf] of termFrequency) {
-      score += mass[term] * tf * (K1 + 1) / (tf + norm);
-      if (terms[term].kind !== "phrase") covered += mass[term] * best.get(term)!;
+      score += mass[term] * tf * (K1 + 1) / (tf + (isExact(terms[term]) ? codeNorm : wordNorm));
+      if (counted[term]) covered += mass[term] * best.get(term)!;
       if (isExact(terms[term])) exact = true;
     }
     const coverage = coreMass ? Math.min(1, covered / coreMass) : 0;
     score *= 0.25 + 0.75 * coverage;
     if (codesPresent && !exact) score *= CODE_MISS_PENALTY;
-    ranked.push({ entry, matches, score, coverage });
+    ranked.push({ entry, matches, score, coverage, exact });
   });
   ranked.sort((a, b) => b.score - a.score);
   const missing = terms.filter((term, i) => term.kind !== "phrase" && !frequency[i]).map(term => term.label);
+  const codes = terms.filter(isExact).map(term => term.label);
   const missingCodes = terms.filter((term, i) => isExact(term) && !frequency[i]).map(term => term.label);
-  return { ranked, mass, missing, missingCodes };
+  return { ranked, mass, codes, missing, missingCodes, codesPresent };
+}
+
+function kept(ranked: Ranked[], options: SearchOptions, codesPresent: boolean): Ranked[] {
+  const minCoverage = options.minCoverage ?? 0, requireExact = options.requireExact && codesPresent;
+  return minCoverage || requireExact ? ranked.filter(item => item.coverage >= minCoverage && (!requireExact || item.exact)) : ranked;
 }
 
 const ABBREVIATIONS = new Set(["al", "dot", "ew", "godz", "in", "itd", "itp", "jw", "maks", "max", "min", "nr", "np", "ok", "pkt", "por", "poz", "rys", "s", "str", "tab", "tj", "tzn", "tzw", "ul", "ust", "wg", "zob"]);
@@ -276,8 +316,29 @@ function endsSentence(text: string, i: number): boolean {
   }
   return true;
 }
-function sentenceStartBetween(text: string, from: number, to: number) { for (let i = to - 1; i >= from; i--) if (endsSentence(text, i)) return i + 1; return -1; }
-function sentenceEndBetween(text: string, from: number, to: number) { for (let i = from; i < to; i++) if (endsSentence(text, i)) return i + 1; return -1; }
+/** [start, end) of every sentence, heading and table row, without surrounding whitespace. */
+function sentenceSpans(text: string): [number, number][] {
+  const spans: [number, number][] = [];
+  let start = 0;
+  const push = (end: number) => {
+    let a = start, b = end;
+    while (a < b && /\s/.test(text[a])) a++;
+    while (b > a && /\s/.test(text[b - 1])) b--;
+    if (b > a) spans.push([a, b]);
+  };
+  for (let i = 0; i < text.length; i++) if (endsSentence(text, i)) { push(i + 1); start = i + 1; }
+  push(text.length);
+  return spans;
+}
+/** At most MAX_QUOTE characters of text[a, b) around [anchorStart, anchorEnd), cut between words. */
+function clip(text: string, a: number, b: number, anchorStart: number, anchorEnd: number): string {
+  if (b - a <= MAX_QUOTE) return text.slice(a, b);
+  let start = Math.max(a, Math.min(b - MAX_QUOTE, anchorStart - Math.floor((MAX_QUOTE - (anchorEnd - anchorStart)) / 2)));
+  let end = Math.min(b, start + MAX_QUOTE);
+  if (start > a) { const space = text.indexOf(" ", start); if (space >= 0 && space < anchorStart) start = space + 1; }
+  if (end < b) { const space = text.lastIndexOf(" ", end); if (space > anchorEnd) end = space; }
+  return text.slice(start, end).trim();
+}
 
 function excerpt(entry: IndexedChunk, matches: Match[], mass: number[], size: number): { snippet: Snippet; quote: string } {
   const { tokens } = entry;
@@ -298,18 +359,30 @@ function excerpt(entry: IndexedChunk, matches: Match[], mass: number[], size: nu
       if (value > best.value) best = { from: sorted[a].index, to, value };
     }
   }
-  let from = best.from, to = best.to;
-  while (to - from + 1 < size && (from > 0 || to < tokens.length - 1)) {
-    if (from > 0 && (best.from - from <= to - best.to || to >= tokens.length - 1)) from--; else to++;
+  // The snippet starts at the sentence with the first match and runs on through its paragraph (or table row)
+  // while it fits in `size` tokens; a blank line ends a paragraph. A sentence too long for the budget is cut between words.
+  const spans = sentenceSpans(text);
+  const spanTokens = spans.map(() => 0), spanOfToken = tokens.map(() => -1);
+  for (let t = 0, s = 0; t < tokens.length; t++) {
+    while (s < spans.length - 1 && tokens[t].start >= spans[s][1]) s++;
+    spanOfToken[t] = s; spanTokens[s]++;
   }
-  let start = from === 0 ? 0 : tokens[from].start;
-  let end = to === tokens.length - 1 ? text.length : tokens[to].end;
-  const sentenceStart = sentenceStartBetween(text, start, tokens[best.from].start);
-  if (sentenceStart >= 0) start = sentenceStart;
-  const sentenceEnd = sentenceEndBetween(text, tokens[best.to].end, end);
-  if (sentenceEnd >= 0) end = sentenceEnd;
-  while (start < end && /\s/.test(text[start])) start++;
-  while (end > start && /\s/.test(text[end - 1])) end--;
+  const blankLineBetween = (a: number, b: number) => /\n[^\S\n]*\n/.test(text.slice(spans[a][1], spans[b][0]));
+  let first = spanOfToken[best.from], last = spanOfToken[best.to];
+  let used = 0;
+  for (let i = first; i <= last; i++) used += spanTokens[i];
+  let start: number, end: number;
+  if (used <= size) {
+    while (last + 1 < spans.length && !blankLineBetween(last, last + 1) && used + spanTokens[last + 1] <= size) used += spanTokens[++last];
+    while (first > 0 && !blankLineBetween(first - 1, first) && used + spanTokens[first - 1] <= size) used += spanTokens[--first];
+    start = spans[first][0]; end = spans[last][1];
+  } else {
+    let from = best.from, to = best.to;
+    while (to - from + 1 < size && (from > 0 || to < tokens.length - 1)) {
+      if (from > 0 && (best.from - from <= to - best.to || to >= tokens.length - 1)) from--; else to++;
+    }
+    start = tokens[from].start; end = tokens[to].end;
+  }
   const highlights: Highlight[] = [];
   for (const match of sorted) {
     const matchStart = tokens[match.index].start - start, matchEnd = tokens[match.index + match.length - 1].end - start;
@@ -320,20 +393,27 @@ function excerpt(entry: IndexedChunk, matches: Match[], mass: number[], size: nu
   }
   const snippet = { text: text.slice(start, end), highlights, truncatedStart: /\S/.test(text.slice(0, start)), truncatedEnd: /\S/.test(text.slice(end)) };
 
-  const anchor = sorted.reduce((a, b) => mass[b.term] * b.strength > mass[a.term] * a.strength ? b : a);
-  const anchorStart = tokens[anchor.index].start, anchorEnd = tokens[anchor.index + anchor.length - 1].end;
-  let quoteStart = sentenceStartBetween(text, Math.max(0, anchorStart - MAX_QUOTE), anchorStart);
-  if (quoteStart < 0 && anchorStart <= MAX_QUOTE) quoteStart = 0;
-  let quoteEnd = sentenceEndBetween(text, anchorEnd, Math.min(text.length, anchorEnd + MAX_QUOTE));
-  if (quoteEnd < 0 && text.length - anchorEnd <= MAX_QUOTE) quoteEnd = text.length;
-  const quote = quoteStart >= 0 && quoteEnd >= 0 && quoteEnd - quoteStart <= MAX_QUOTE ? text.slice(quoteStart, quoteEnd).trim() : snippet.text;
+  // The quote is the sentence (or table row) that holds the most of the query; a full sentence beats a heading with the same words.
+  let quote = snippet.text, quoteValue = -1;
+  for (const [a, b] of spans) {
+    const inside = sorted.filter(match => tokens[match.index].start >= a && tokens[match.index + match.length - 1].end <= b);
+    if (!inside.length) continue;
+    const seen = new Map<number, number>();
+    for (const match of inside) seen.set(match.term, Math.max(seen.get(match.term) ?? 0, match.strength));
+    let value = inside.length * 0.001 + (/[.!?]$/.test(text.slice(a, b)) ? 0.01 : 0);
+    for (const [term, strength] of seen) value += mass[term] * strength;
+    if (value <= quoteValue) continue;
+    const anchor = inside.reduce((x, y) => mass[y.term] * y.strength > mass[x.term] * x.strength ? y : x);
+    quoteValue = value;
+    quote = clip(text, a, b, tokens[anchor.index].start, tokens[anchor.index + anchor.length - 1].end);
+  }
   return { snippet, quote };
 }
 
 function toHit(ranked: Ranked, terms: QueryTerm[], mass: number[], size: number): SearchHit {
   const found = new Set(ranked.matches.map(match => match.term));
   const matched = terms.filter((term, i) => term.kind !== "phrase" && found.has(i)).map(term => term.label);
-  return { chunk: ranked.entry.chunk, score: ranked.score, coverage: ranked.coverage, matched, ...excerpt(ranked.entry, ranked.matches, mass, size) };
+  return { chunk: ranked.entry.chunk, score: ranked.score, coverage: ranked.coverage, matched, exact: ranked.exact, ...excerpt(ranked.entry, ranked.matches, mass, size) };
 }
 
 function vowelVariants(value: string): string[] {
@@ -377,20 +457,21 @@ export function databaseQuery(query: string | QueryTerm[]): { tsquery: string; k
 /** Ranked chunks (PDF pages, DOCX paragraphs) for a query, best first. */
 export function search(index: SearchIndex, query: string, options: SearchOptions = {}): SearchResult {
   const terms = parseQuery(query);
-  if (!terms.length) return { terms, hits: [], total: 0, missing: [], missingCodes: [] };
-  const { ranked, mass, missing, missingCodes } = rank(index, terms, options.documentIds);
+  if (!terms.length) return { terms, hits: [], total: 0, codes: [], missing: [], missingCodes: [] };
+  const { ranked: all, mass, codes, missing, missingCodes, codesPresent } = rank(index, terms, options.documentIds);
+  const ranked = kept(all, options, codesPresent);
   const hits = ranked.slice(0, options.limit ?? 20).map(item => toHit(item, terms, mass, options.snippetTokens ?? 32));
-  return { terms, hits, total: ranked.length, missing, missingCodes };
+  return { terms, hits, total: ranked.length, codes, missing, missingCodes };
 }
 
 /** Documents that contain the query, best first, each with its best few chunks and the number of matching chunks. */
 export function searchDocuments(index: SearchIndex, query: string, options: SearchOptions & { perDocument?: number } = {}): DocumentSearchResult {
   const terms = parseQuery(query);
-  if (!terms.length) return { terms, documents: [], missing: [], missingCodes: [] };
-  const { ranked, mass, missing, missingCodes } = rank(index, terms, options.documentIds);
+  if (!terms.length) return { terms, documents: [], codes: [], missing: [], missingCodes: [] };
+  const { ranked, mass, codes, missing, missingCodes, codesPresent } = rank(index, terms, options.documentIds);
   const perDocument = options.perDocument ?? 3;
   const groups = new Map<string, Ranked[]>();
-  for (const item of ranked) {
+  for (const item of kept(ranked, options, codesPresent)) {
     const list = groups.get(item.entry.chunk.documentId);
     if (list) list.push(item); else groups.set(item.entry.chunk.documentId, [item]);
   }
@@ -400,5 +481,5 @@ export function searchDocuments(index: SearchIndex, query: string, options: Sear
     count: items.length,
     hits: items.slice(0, perDocument).map(item => toHit(item, terms, mass, options.snippetTokens ?? 32))
   })).sort((a, b) => b.score - a.score);
-  return { terms, documents: documents.slice(0, options.limit ?? 50), missing, missingCodes };
+  return { terms, documents: documents.slice(0, options.limit ?? 50), codes, missing, missingCodes };
 }

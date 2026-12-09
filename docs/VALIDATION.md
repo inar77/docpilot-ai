@@ -1,4 +1,40 @@
-# Weryfikacja — 23 października 2026
+# Weryfikacja
+
+## 9 grudnia 2026 — wyszukiwanie w treści i hybryda
+
+Środowisko: kontener Linux w chmurze, Node 22.23, Next.js 16.4.3, Chrome z Playwright. Pliki NAVIG nie były zmieniane.
+
+| Sprawdzenie | Wynik |
+| --- | --- |
+| `npm run typecheck` | Zakończone bez błędów |
+| `npm test` | 80/80 testów w 8 zestawach, w tym PostgreSQL w PGlite |
+| `npm run build` | Build produkcyjny zakończony bez błędów |
+| `npm run test:browser` | 8/8 testów: desktop i mobilny Chromium |
+| `npm run samples:preview` | Przykładowe PDF i DOCX w `public/demo-documents` odtworzone z tekstu, który przeszukuje demo |
+| Ocena wyglądu | Sprawdzono zrzuty odpowiedzi, podglądu PDF na znalezionej stronie, panelu bocznego i biblioteki na komputerze i telefonie. Brak poziomego przepełnienia strony i błędów w konsoli |
+| Wskaźnik Next.js w `npm run dev` | „No issues”. Jedyny znacznik to „1 Insight”: komunikat Next.js o znanej podatności w wersji 16.4.3. To komunikat o wersji, nie błąd aplikacji |
+
+Co sprawdzono lokalnie:
+
+- **Migracja w PostgreSQL.** Obie migracje wykonano na PGlite z pgvector i unaccent:
+  - `docpilot_fold` i klucze kodów;
+  - zgodność zbioru kandydatów z silnikiem dla 30 zapytań;
+  - RLS i archiwum w `keyword_chunks`;
+  - limit `consume_search_limit` i odmowę dla osoby spoza organizacji.
+- **Silnik i demo.** Testy jednostkowe obejmują:
+  - kody z zerami i bez zer oraz sąsiednie kody;
+  - odmianę i pisownię bez polskich znaków;
+  - wybór cytatów i odmowy dla brakujących kodów.
+  
+  Osobny test porównuje tekst przykładowych PDF/DOCX z tekstem, który przeszukuje demo.
+- **Hybryda i trasy.** Testy sprawdzają łączenie list oraz to, jak `/api/ask` i `/api/search` korzystają z bazy i modelu, na atrapach Supabase i dostawcy AI:
+  - argumenty RPC;
+  - odmowę bez wywołania modelu dla nieistniejącego kodu;
+  - kontrolę `Origin` i członkostwa.
+
+Czego nie sprawdzono: nadal nie skonfigurowano projektu Supabase ani klucza OpenAI. Migracji nie uruchomiono na prawdziwym Supabase, gdzie `unaccent` trafia do schematu `extensions`. Nie zmierzono trafności hybrydy na rzeczywistej dokumentacji ani nie uruchomiono `npm run eval:live`. Wagi rankingu i próg podobieństwa wymagają kalibracji w pilocie (`docs/PILOT.md`).
+
+## 23 października 2026 — pierwsza wersja
 
 Środowisko: Windows, Node 22.18, Next.js 16.4.3, lokalny Chrome. Projekt w osobnym katalogu `C:\Users\Admin\docpilot-ai`; pliki NAVIG nie były edytowane.
 
