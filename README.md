@@ -88,6 +88,8 @@ Przed pilotem wykonaj `docs/PILOT.md`, w szczególności pełną próbę dwóch 
 
 Dokumentacja: [architektura i bezpieczeństwo](docs/ARCHITECTURE.md), [plan pilotażu](docs/PILOT.md), [wyniki lokalnej weryfikacji](docs/VALIDATION.md).
 
+Interfejs używa fontu Inter dołączonego do aplikacji (`src/app/fonts`, licencja SIL OFL 1.1), więc wygląda tak samo na Windowsie, macOS i na zrzutach. Przeglądy wyglądu ze zrzutami przed i po zmianie są w `docs/ui-review/`; ostatni: [9.12.2026](docs/ui-review/2026-12-09/REVIEW.md).
+
 Okładka portfolio: `docs/portfolio/cover.png` (biblioteka) i `docs/portfolio/cover-assistant.png` (odpowiedź z podglądem PDF). Ramkę z tytułem zawiera `docs/portfolio/cover-header.png`. Po zmianach interfejsu uruchom aplikację i odtwórz okładki poleceniami `npm run portfolio:cover` oraz `npm run portfolio:cover -- assistant`.
 
 Wykorzystane specyfikacje: [Supabase SSR](https://supabase.com/docs/guides/auth/server-side/creating-a-client?framework=nextjs), [Supabase Storage RLS](https://supabase.com/docs/guides/storage/security/access-control), [OpenAI Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [PGlite pgvector](https://pglite.dev/extensions/).

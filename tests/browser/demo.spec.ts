@@ -10,7 +10,8 @@ test("finds a code in the text of synthetic documents without AI, opens the foun
   const errors: string[] = []; page.on("pageerror", e => errors.push(e.message)); page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   const api: string[] = []; page.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) api.push(r.url()); });
   await page.goto("/demo");
-  await expect(page.getByRole("heading", { name: "Od pytania do właściwego źródła." })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Asystent wiedzy" })).toBeAttached();
+  await expect(page.getByRole("heading", { name: "Zapytaj o dokumentację" })).toBeVisible();
   await expect(page.getByText("Tryb demonstracyjny", { exact: false }).first()).toBeVisible();
   await expect(page.getByText("Demo: wyszukiwanie w treści przykładowych plików, bez AI")).toBeVisible();
   await page.screenshot({ path: `test-results/${info.project.name}-home.png`, fullPage: true });

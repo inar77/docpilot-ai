@@ -35,7 +35,7 @@ try {
     await page.getByRole("button", { name: "Szukaj w dokumentach" }).click();
     await page.locator(".keyword-result").first().click();
     await page.waitForFunction(() => document.querySelector('[data-testid="pdf-canvas"]')?.getAttribute("data-rendered") === "true");
-    // The conversation scrolls to its end; the cover starts at the question.
+    // Start the cover at the question, also if the conversation has scrolled.
     await page.locator(".transcript").evaluate(element => element.scrollTo({ top: 0, behavior: "instant" }));
   }
   await page.mouse.move(0, 0);

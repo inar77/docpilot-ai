@@ -1,5 +1,19 @@
 # Weryfikacja
 
+## 9 grudnia 2026 — nowy wygląd
+
+Środowisko jak niżej. Zmieniły się style, układ i teksty interfejsu; logika wyszukiwania, API, migracje i reguły RLS są bez zmian. Opis zmian i zrzuty przed/po: [`docs/ui-review/2026-12-09`](ui-review/2026-12-09/REVIEW.md).
+
+| Sprawdzenie | Wynik |
+| --- | --- |
+| `npm run typecheck` | Zakończone bez błędów |
+| `npm test` | 80/80 testów w 8 zestawach |
+| `npm run build` | Build produkcyjny zakończony bez błędów, font dołączony z `src/app/fonts` bez pobierania z sieci |
+| `npm run test:browser` | 8/8 testów: desktop i mobilny Chromium; demo bez zapytań do `/api/`, bez błędów w konsoli i bez poziomego przewijania |
+| Ocena wyglądu | Zrzuty 1440, 1280, 1024, 800 i 390 px: start, odpowiedź z podglądem PDF, biblioteka z wyszukiwaniem w treści, aktywność, organizacja, logowanie, okna dialogowe, brak wyniku, pusta lista |
+
+Nie sprawdzano wyglądu w Safari ani Firefoksie; testy przeglądarkowe używają Chromium.
+
 ## 9 grudnia 2026 — wyszukiwanie w treści i hybryda
 
 Środowisko: kontener Linux w chmurze, Node 22.23, Next.js 16.4.3, Chrome z Playwright. Pliki NAVIG nie były zmieniane.
