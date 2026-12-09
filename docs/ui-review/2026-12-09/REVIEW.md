@@ -8,7 +8,7 @@
 4. **Nadmiar warstw u góry.** Pasek nagłówka, baner demo i duży wstęp z tytułem spychały pracę w dół. Przy wysokości 900 px powitanie w rozmowie było ucięte u góry, bo okno przewijało się do końca także wtedy, gdy rozmowa była pusta.
 5. **Niedopracowane szczegóły.** Karta organizacji na trzy linie z uciętą nazwą „Zakład demons…”, niejasne „03” w nagłówku panelu, ozdobne iskierki, cztery jednakowe kafle statystyk z wyblakłymi ikonami, płaski lawendowy panel logowania. Na telefonie zakładki „Biblioteka / Rozmowa” zaczynały się dopiero około 355 px od góry ekranu.
 
-Zrzuty przed zmianą: `before/desktop-*.png` i `before/mobile-*.png` (strona startowa, odpowiedź z podglądem źródła, biblioteka, logowanie).
+Zrzuty przed zmianą: `before/desktop-*.png` i `before/mobile-*.png` (strona startowa, odpowiedź z podglądem źródła, biblioteka, logowanie). Zestawienie odpowiedzi i biblioteki przed i po zmianie: `compare-desktop.png`.
 
 ## Kierunek
 
