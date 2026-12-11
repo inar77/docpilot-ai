@@ -24,7 +24,7 @@ test("finds a code in the text of synthetic documents without AI, opens the foun
   await expect(first.locator("mark").first()).toHaveText("F0012");
   await expect(page.locator(".keyword-result mark", { hasText: /F00(11|21)/ })).toHaveCount(0);
   await first.click();
-  await expect(preview(page).getByText("ZNALEZIONY FRAGMENT")).toBeVisible();
+  await expect(preview(page).getByText("Znaleziony fragment", { exact: true })).toBeVisible();
   await expect(preview(page).locator("blockquote mark").first()).toHaveText("F0012");
   await expect(preview(page).getByText("Strona 138 w oryginalnym pliku")).toBeVisible();
   await page.screenshot({ path: `test-results/${info.project.name}-answer.png`, fullPage: true });
@@ -51,7 +51,7 @@ test("searches file names and document text in the library and the side panel", 
   const hit = page.locator(".content-hit").first();
   await expect(hit.locator("mark").first()).toHaveText("P1120");
   await hit.click();
-  await expect(preview(page).getByText("ZNALEZIONY FRAGMENT")).toBeVisible();
+  await expect(preview(page).getByText("Znaleziony fragment", { exact: true })).toBeVisible();
   await expect(preview(page).locator("blockquote mark").first()).toHaveText("P1120");
   await page.screenshot({ path: `test-results/${info.project.name}-library-search.png`, fullPage: true });
   await preview(page).getByRole("button", { name: "Zamknij podgląd źródła" }).click();

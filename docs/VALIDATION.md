@@ -1,5 +1,20 @@
 # Weryfikacja
 
+## 11 grudnia 2026 — drugi przegląd wyglądu
+
+Środowisko: kontener Linux w chmurze, Node 22.23, Next.js 16.4.3, Chromium z Playwright. Zmieniły się style, znak, font (IBM Plex Sans zamiast Inter) i teksty interfejsu. Logika wyszukiwania, API, migracje i reguły RLS są bez zmian. Opis zmian i zrzuty: [`docs/ui-review/2026-12-11`](ui-review/2026-12-11/REVIEW.md).
+
+| Sprawdzenie | Wynik |
+| --- | --- |
+| `npm run typecheck` | Zakończone bez błędów |
+| `npm test` | 80/80 testów w 8 zestawach |
+| `npm run build` | Build produkcyjny zakończony bez błędów; oba pliki fontu dołączone z `src/app/fonts` bez pobierania z sieci |
+| `npm run test:browser` | 8/8 testów: desktop i mobilny Chromium; demo bez zapytań do `/api/`, bez błędów w konsoli i bez poziomego przewijania |
+| Ocena wyglądu | Zrzuty 1440, 1280, 1024, 800 i 390 px: start, wynik ze źródłem, kod błędu, dokumenty z wyszukiwaniem w treści, aktywność, organizacja, pomoc, dodawanie i usuwanie dokumentu, logowanie |
+| Kontrast | Drobny tekst co najmniej 4,5:1 (wyliczone ze wzoru WCAG dla kolorów z `globals.css`) |
+
+Nie sprawdzano wyglądu w Safari ani Firefoksie. Nie było też nowych prób na prawdziwym Supabase ani z kluczem OpenAI.
+
 ## 9 grudnia 2026 — nowy wygląd
 
 Środowisko jak niżej. Zmieniły się style, układ i teksty interfejsu; logika wyszukiwania, API, migracje i reguły RLS są bez zmian. Opis zmian i zrzuty przed/po: [`docs/ui-review/2026-12-09`](ui-review/2026-12-09/REVIEW.md).

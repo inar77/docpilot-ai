@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, Check, Files, Search, ArrowLeft } from "lucide-react";
+import { Check, Search, ArrowLeft } from "lucide-react";
+import { BrandMark, FileIcon, Plate } from "./ui";
 export function LoginForm({ configured }: { configured: boolean }) {
   const [signup, setSignup] = useState(false); const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -16,7 +17,7 @@ export function LoginForm({ configured }: { configured: boolean }) {
   }
   return <main className="login-page">
     <section className="login-story">
-      <Link href="/demo" className="brand"><span className="brand-mark"><Files size={16}/></span><span className="brand-name">DocPilot<span> AI</span></span></Link>
+      <Link href="/demo" className="brand"><BrandMark/><span className="brand-name">DocPilot<span> AI</span></span></Link>
       <div className="story-body">
         <h1>Od pytania do właściwej strony w dokumentacji.</h1>
         <p>Kody błędów, parametry i procedury z instrukcji Twojej firmy. Każdy wynik prowadzi do strony w oryginalnym pliku.</p>
@@ -24,7 +25,7 @@ export function LoginForm({ configured }: { configured: boolean }) {
         <div className="login-preview" aria-hidden="true">
           <div className="preview-query"><Search size={16}/>Co oznacza błąd F12?<small>Przykład z demo</small></div>
           <div className="preview-result">
-            <div className="preview-head"><span className="file-icon pdf"><span>PDF</span></span><span className="preview-name">Instrukcja_DEMO-S100.pdf</span><strong>s. 138</strong><span>v2.1</span></div>
+            <div className="preview-head"><FileIcon kind="pdf" compact/><span className="preview-name">Instrukcja_DEMO-S100.pdf</span><Plate page={138} revision="2.1" current/></div>
             <p><mark>F0012</mark> Przekroczenie prądu podczas przyspieszania. Najczęstsza przyczyna w materiale demo to zbyt krótki czas ACC (parametr P1120, rozdział 7.2).</p>
           </div>
         </div>
@@ -40,7 +41,7 @@ export function LoginForm({ configured }: { configured: boolean }) {
         {!configured && <div className="notice">Tryb firmowy czeka na konfigurację Supabase. Teraz możesz sprawdzić <Link href="/demo">interaktywne demo</Link>.</div>}
         <label>E-mail służbowy<input name="email" type="email" autoComplete="email" placeholder="anna@twojafirma.pl" required disabled={!configured}/></label>
         <label>Hasło<input name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} minLength={12} maxLength={128} placeholder="Minimum 12 znaków" required disabled={!configured}/></label>
-        <button className="primary" disabled={busy || !configured}>{busy ? "Łączenie…" : signup ? "Utwórz konto" : "Zaloguj się"}<ArrowRight size={16}/></button>
+        <button className="primary" disabled={busy || !configured}>{busy ? "Łączenie…" : signup ? "Utwórz konto" : "Zaloguj się"}</button>
         <p role="status" className="form-message">{message}</p>
         <button type="button" className="text-button" onClick={() => { setSignup(!signup); setMessage(""); }}>{signup ? "Masz już konto? Zaloguj się" : "Pierwsza wizyta? Utwórz konto"}</button>
       </form>
